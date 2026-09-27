@@ -71,6 +71,7 @@ Item {
             if (s.glowDecayPerSec !== undefined) glowDecayPerSec = s.glowDecayPerSec;
             if (s.peakHoldMs !== undefined) peakHoldMs = s.peakHoldMs;
             if (s.peakDecayDbPerSec !== undefined) peakDecayDbPerSec = s.peakDecayDbPerSec;
+            if (s.calOffsetDb !== undefined) calOffsetDb = s.calOffsetDb;
             if (s.pixelSize !== undefined) pixelSize = s.pixelSize;
         } catch (e) {}
     }
@@ -443,7 +444,10 @@ Item {
               set: v => { root.peakHoldMs = v; root.saveSetting("peakHoldMs", v) } },
             { label: "Peak fall", type: "num", min: 1, max: 20, step: 1, suffix: " dB/s",
               get: () => root.peakDecayDbPerSec,
-              set: v => { root.peakDecayDbPerSec = v; root.saveSetting("peakDecayDbPerSec", v) } }
+              set: v => { root.peakDecayDbPerSec = v; root.saveSetting("peakDecayDbPerSec", v) } },
+            { label: "Gain", type: "num", min: -20, max: 20, step: 1, suffix: " dB",
+              get: () => root.calOffsetDb,
+              set: v => { root.calOffsetDb = v; root.saveSetting("calOffsetDb", v) } }
         ]
     }
 
