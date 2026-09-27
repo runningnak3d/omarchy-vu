@@ -1,0 +1,349 @@
+import QtQuick
+import Quickshell.Io
+
+// VU Meter — native QML port of Brian Rook's vu-2025-09-14.py (v1.2.0)
+// Broadcast-style stereo VU: RMS->dB, feathered segment intensities with
+// attack/decay integration, peak position physics, clip holds, vu4 gradient.
+// Ballistics ported verbatim; rendering is native per-segment Text.
+Item {
+    id: root
+
+    // ---- options ----
+    property string channels: "both"      // "L" | "R" | "both"
+    property bool invert: false           // single-channel mirror
+    property bool invertRight: true       // "both" mode: mirror the R channel
+    property int length: 30
+    property real minDb: -40.0
+    property real maxDb: 0.0
+    property real calOffsetDb: 0.0
+    property real attackPerSec: 16.0
+    property real decayPerSec: 93.0
+    property real peakDecayDbPerSec: 5.0
+    property int peakHoldMs: 300
+    property real clipThresholdDb: -0.5
+    property int clipHoldMs: 600
+    property real gamma: 0.1
+    property string gradientMode: "vu4"   // "vu4" | "linear"
+    property string startColor: "#00ff00"
+    property string endColor: "#ff0000"
+    property string padColor: "#404040"
+    property string peakColor: "#ffffff"
+    property string clipColor: "#ff0000"
+    property string barChar: "="
+    property string padChar: "="
+    property string peakChar: "|"
+    property string clipText: "CLIP"
+    property string bracketLeft: "["
+    property string bracketRight: "]"
+    property string label: ""             // default: "L"/"R"/"L" per channels
+    property int featherSegments: 0
+    property real featherGamma: 0.2
+    property bool showDb: true
+    property int dbDigits: 0
+    property int pixelSize: 16
+    property string fontFamily: "monospace"
+    property color dimColor: "#909090"
+
+    readonly property string effLabel: label !== "" ? label :
+        (channels === "R" ? "R" : "L")
+
+    // ---- gradient ----
+    function hexToRgb(h) {
+        h = h.replace("#", "");
+        if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+        return [parseInt(h.substring(0,2),16), parseInt(h.substring(2,4),16), parseInt(h.substring(4,6),16)];
+    }
+    function rgbToHex(c) {
+        return "#" + c.map(v => ("0" + Math.max(0, Math.min(255, Math.round(v))).toString(16)).slice(-2)).join("");
+    }
+    function lerp(a, b, t) { return a + (b - a) * t; }
+    function mixColors(bg, fg, t) {
+        t = Math.max(0, Math.min(1, t));
+        return [Math.round(lerp(bg[0],fg[0],t)), Math.round(lerp(bg[1],fg[1],t)), Math.round(lerp(bg[2],fg[2],t))];
+    }
+    function buildVu4(n) {
+        const G = hexToRgb("#00ff00"), GY = hexToRgb("#ccff00"), Y = hexToRgb("#ffff00"),
+              YO = hexToRgb("#ff9900"), O = hexToRgb("#ff7f00"), OR = hexToRgb("#ff3300"),
+              R = hexToRgb("#ff0000"), DR = hexToRgb("#8b0000");
+        const bands = [[G,GY],[Y,YO],[O,OR],[R,DR]];
+        const base = Math.max(1, Math.floor(n/4)), rem = n % 4;
+        const counts = [0,1,2,3].map(i => base + (i < rem ? 1 : 0));
+        const colors = [];
+        for (let b = 0; b < 4; b++) {
+            const a = bands[b][0], z = bands[b][1], n2 = counts[b];
+            if (n2 === 1) { colors.push(a); continue; }
+            for (let i = 0; i < n2; i++) {
+                const t = i / (n2 - 1);
+                colors.push([Math.round(lerp(a[0],z[0],t)), Math.round(lerp(a[1],z[1],t)), Math.round(lerp(a[2],z[2],t))]);
+            }
+        }
+        while (colors.length < n) colors.push(colors[colors.length-1]);
+        return colors.slice(0, n);
+    }
+    function buildLinear(n) {
+        const s = hexToRgb(startColor), e = hexToRgb(endColor), out = [];
+        for (let i = 0; i < n; i++) {
+            const t = n > 1 ? i / (n - 1) : 0;
+            out.push([Math.round(lerp(s[0],e[0],t)), Math.round(lerp(s[1],e[1],t)), Math.round(lerp(s[2],e[2],t))]);
+        }
+        return out;
+    }
+    readonly property var palette: gradientMode === "vu4" ? buildVu4(length) : buildLinear(length)
+    readonly property var padRgb: hexToRgb(padColor)
+
+    // ---- renderer state ----
+    property var intensityL: []
+    property var intensityR: []
+    property real peakPosL: 0
+    property real peakPosR: 0
+    property real peakHoldL: 0
+    property real peakHoldR: 0
+    property real clipHoldL: 0
+    property real clipHoldR: 0
+    property real dbL: minDb
+    property real dbR: minDb
+    property real lastT: 0
+    property var chL: []   // display model: [{c, col}]
+    property var chR: []
+    property string dbText: ""
+
+    Component.onCompleted: {
+        const z = new Array(length).fill(0);
+        intensityL = z.slice(); intensityR = z.slice();
+        lastT = Date.now() / 1000;
+    }
+
+    function dbToNorm(db) {
+        return Math.max(0, Math.min(1, (db - minDb) / (maxDb - minDb)));
+    }
+
+    // _target_segment_intensities (verbatim port)
+    function targetIntensities(norm) {
+        const N = length;
+        if (N <= 0) return [];
+        norm = Math.max(0, Math.min(1, norm));
+        const x = norm * N;
+        const base = new Array(N);
+        for (let i = 0; i < N; i++) base[i] = Math.max(0, Math.min(1, x - i));
+        let edgeIdx, f;
+        if (x <= 0) { edgeIdx = 0; f = 0; }
+        else if (x >= N) { edgeIdx = N - 1; f = 1; }
+        else { edgeIdx = Math.floor(x); f = x - edgeIdx; }
+        const r = Math.max(0, featherSegments);
+        if (r === 0) {
+            if (x > 0 && x < N) {
+                base[edgeIdx] = Math.min(base[edgeIdx], f);
+                for (let i = edgeIdx + 1; i < N; i++) base[i] = Math.min(base[i], f);
+            }
+            return base;
+        }
+        const g = Math.max(0.1, featherGamma);
+        const out = new Array(N).fill(0);
+        for (let i = 0; i < N; i++) {
+            let m = 0;
+            const lo = Math.max(0, i - r), hi = Math.min(N - 1, i + r);
+            for (let j = lo; j <= hi; j++) {
+                const d = Math.abs(i - j);
+                const t = 1.0 - (d / (r + 1.0));
+                if (t <= 0) continue;
+                const w = Math.pow(t, g);
+                const v = base[j] * w;
+                if (v > m) m = v;
+            }
+            out[i] = Math.max(0, Math.min(1, m));
+        }
+        if (x > 0 && x < N) {
+            out[edgeIdx] = Math.min(out[edgeIdx], f);
+            for (let i = edgeIdx + 1; i < N; i++) out[i] = Math.min(out[i], f);
+        }
+        return out;
+    }
+
+    // _update_intensities (verbatim port)
+    function updateIntensities(current, target, dt) {
+        const atk = Math.max(0, attackPerSec) * dt;
+        const dcy = Math.max(0, decayPerSec) * dt;
+        for (let i = 0; i < current.length; i++) {
+            if (target[i] > current[i])
+                current[i] = Math.min(1, current[i] + atk * (target[i] - current[i] + 1e-6));
+            else
+                current[i] = Math.max(0, current[i] - dcy * (current[i] - target[i] + 1e-6));
+        }
+    }
+
+    // _peak_update_pos (verbatim port) — returns [pos, hold]
+    function peakUpdatePos(peakPos, holdS, curDb, dt) {
+        const L = Math.max(1, length);
+        const curPos = dbToNorm(curDb) * L;
+        if (curPos > peakPos) return [Math.min(curPos, L - 1e-6), peakHoldMs / 1000.0];
+        if (holdS > 0) return [peakPos, Math.max(0, holdS - dt)];
+        const dbSpan = Math.max(1e-6, maxDb - minDb);
+        const segsPerSec = (peakDecayDbPerSec / dbSpan) * L;
+        return [Math.max(0, peakPos - segsPerSec * dt), 0];
+    }
+
+    function peakIndexFromPos(pos) {
+        if (pos <= 0) return -1;
+        const idx = Math.floor(Math.min(pos, length - 1e-6));
+        return Math.max(0, Math.min(length - 1, idx));
+    }
+
+    // ---- channel render model (native per-segment) ----
+    function buildChannelModel(intensities, peakIdx, inverted, clipOn) {
+        const model = [];
+        if (clipOn) {
+            const word = clipText.substring(0, length);
+            const padL = Math.floor((length - word.length) / 2);
+            const inner = " ".repeat(padL) + word + " ".repeat(length - word.length - padL);
+            for (let i = 0; i < length; i++)
+                model.push({ c: inner[i], col: inner[i] === " " ? "transparent" : clipColor });
+            return model;
+        }
+        const idxs = [];
+        for (let i = 0; i < length; i++) idxs.push(i);
+        if (inverted) idxs.reverse();
+        for (let k = 0; k < length; k++) {
+            const i = idxs[k];
+            const b = Math.pow(Math.max(0, Math.min(1, intensities[i])), Math.max(0.1, gamma));
+            const mixed = mixColors(padRgb, palette[i], b);
+            const isPeak = (peakIdx >= 0 && i === peakIdx);
+            model.push({ c: isPeak ? peakChar : (b > 0.001 ? barChar : padChar),
+                         col: isPeak ? peakColor : rgbToHex(mixed) });
+        }
+        return model;
+    }
+
+    function formatDb(db) {
+        if (!isFinite(db)) return "-inf dB";
+        if (dbDigits === 0) {
+            const mag = Math.round(Math.abs(db));
+            const sign = db < 0 ? "-" : "";
+            return sign + ("0" + mag).slice(-2) + " dB";
+        }
+        return db.toFixed(dbDigits) + " dB";
+    }
+
+    // ---- step (mirrors step_and_render + main-loop plumbing) ----
+    function step(newDbL, newDbR) {
+        dbL = newDbL + calOffsetDb;
+        dbR = newDbR + calOffsetDb;
+
+        const t = Date.now() / 1000;
+        const dt = t - lastT; lastT = t;
+
+        let r;
+        r = peakUpdatePos(peakPosL, peakHoldL, dbL, dt); peakPosL = r[0]; peakHoldL = r[1];
+        r = peakUpdatePos(peakPosR, peakHoldR, dbR, dt); peakPosR = r[0]; peakHoldR = r[1];
+
+        clipHoldL = dbL >= (maxDb + clipThresholdDb) ? clipHoldMs / 1000.0 : Math.max(0, clipHoldL - dt);
+        clipHoldR = dbR >= (maxDb + clipThresholdDb) ? clipHoldMs / 1000.0 : Math.max(0, clipHoldR - dt);
+
+        updateIntensities(intensityL, targetIntensities(dbToNorm(dbL)), dt);
+        updateIntensities(intensityR, targetIntensities(dbToNorm(dbR)), dt);
+
+        const pL = peakIndexFromPos(peakPosL);
+        const pR = peakIndexFromPos(peakPosR);
+        const clipOnL = clipHoldL > 0, clipOnR = clipHoldR > 0;
+
+        if (channels === "both") {
+            chL = buildChannelModel(intensityL, pL, false, clipOnL);
+            chR = buildChannelModel(intensityR, pR, invertRight, clipOnR);
+            dbText = formatDb(dbL) + "  " + formatDb(dbR);
+        } else if (channels === "L") {
+            chL = buildChannelModel(intensityL, pL, invert, clipOnL);
+            chR = [];
+            dbText = formatDb(dbL);
+        } else {
+            chL = buildChannelModel(intensityR, pR, invert, clipOnR);
+            chR = [];
+            dbText = formatDb(dbR);
+        }
+    }
+
+    function feedIdle() { step(minDb, minDb); }
+
+    // keep ballistics decaying when capture is down
+    Timer {
+        interval: 100
+        running: true
+        repeat: true
+        onTriggered: { if (!vuProc.running) root.feedIdle(); }
+    }
+
+    // ---- capture process ----
+    function helperPath() {
+        return Qt.resolvedUrl("./vu-capture.py").toString().replace(/^file:\/\//, "");
+    }
+    Process {
+        id: vuProc
+        command: ["bash", "-c", "exec python3 '" + root.helperPath() + "' --floor " + root.minDb + " --rate 100"]
+        running: true
+        stdout: SplitParser {
+            onRead: function(data) {
+                try {
+                    const o = JSON.parse(data);
+                    if (o.error === undefined) root.step(o.l, o.r);
+                } catch (e) {}
+            }
+        }
+        onExited: function(status, code) { vuRespawn.start(); }
+    }
+    Timer {
+        id: vuRespawn
+        interval: 500
+        onTriggered: { vuProc.running = true; }
+    }
+
+    // ---- visuals ----
+    implicitHeight: layout.implicitHeight
+    implicitWidth: layout.implicitWidth + (showDb ? dbLabel.implicitWidth + 4 : 0)
+
+    Row {
+        id: layout
+        spacing: 4
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.left: parent.left
+
+        Row {
+            spacing: 0
+            Text { font.family: root.fontFamily; font.pixelSize: root.pixelSize; color: root.dimColor; text: root.effLabel + " " }
+            Text { font.family: root.fontFamily; font.pixelSize: root.pixelSize; color: root.dimColor; text: root.bracketLeft }
+            Repeater {
+                model: root.chL.length
+                Text {
+                    font.family: root.fontFamily; font.pixelSize: root.pixelSize; font.kerning: false
+                    text: root.chL[index] ? root.chL[index].c : ""
+                    color: root.chL[index] ? root.chL[index].col : "transparent"
+                }
+            }
+            Text { font.family: root.fontFamily; font.pixelSize: root.pixelSize; color: root.dimColor; text: root.bracketRight }
+        }
+
+        Row {
+            spacing: 0
+            visible: root.channels === "both"
+            Text { font.family: root.fontFamily; font.pixelSize: root.pixelSize; color: root.dimColor; text: root.bracketLeft }
+            Repeater {
+                model: root.chR.length
+                Text {
+                    font.family: root.fontFamily; font.pixelSize: root.pixelSize; font.kerning: false
+                    text: root.chR[index] ? root.chR[index].c : ""
+                    color: root.chR[index] ? root.chR[index].col : "transparent"
+                }
+            }
+            Text { font.family: root.fontFamily; font.pixelSize: root.pixelSize; color: root.dimColor; text: root.bracketRight }
+        }
+    }
+
+    Text {
+        id: dbLabel
+        visible: root.showDb
+        font.family: root.fontFamily
+        font.pixelSize: Math.max(9, root.pixelSize - 5)
+        color: root.dimColor
+        anchors.left: layout.right
+        anchors.leftMargin: 4
+        anchors.verticalCenter: parent.verticalCenter
+        text: root.dbText
+    }
+}

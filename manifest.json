@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "swango.vu",
+  "name": "VU Meter",
+  "version": "0.1.0",
+  "author": "Brian Rook",
+  "license": "MIT",
+  "description": "Broadcast-style stereo VU meter for the Omarchy bar: RMS levels with program ballistics, peak-hold markers, clip indication, and the classic vu4 green-to-red gradient. Native QML port of a Waybar custom module.",
+  "kinds": ["bar-widget"],
+  "activation": "on-demand",
+  "entryPoints": {
+    "barWidget": "VuMeter.qml"
+  },
+  "barWidget": {
+    "displayName": "VU Meter",
+    "description": "Stereo VU meter with ballistics, peaks, and clipping",
+    "category": "Media",
+    "aliases": ["vu", "meter", "level"],
+    "allowMultiple": true,
+    "defaults": {
+      "channels": "both",
+      "length": 30,
+      "minDb": -40.0,
+      "maxDb": 0.0,
+      "attackPerSec": 16.0,
+      "decayPerSec": 93.0,
+      "peakDecayDbPerSec": 5.0,
+      "peakHoldMs": 300,
+      "clipThresholdDb": -0.5,
+      "clipHoldMs": 600,
+      "gamma": 0.1,
+      "gradientMode": "vu4",
+      "showDb": true,
+      "dbDigits": 0,
+      "invertRight": true
+    }
+  }
+}
