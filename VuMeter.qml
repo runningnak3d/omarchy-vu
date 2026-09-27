@@ -54,30 +54,46 @@ Item {
 
     // ---- persisted options (right-click menu; ~/.config/swango-meters/) ----
     property string instanceId: "default"
+    property bool syncWithLeft: false        // shared settings follow the "left" instance
     readonly property string settingsPath: Quickshell.env("HOME") + "/.config/swango-meters/vu.json"
+
+    // Settings that sync across meters (everything except identity)
+    readonly property var sharedKeys: [
+        "themeMode", "length", "pixelSize", "calOffsetDb",
+        "attackPerSec", "decayPerSec", "peakDecayDbPerSec", "peakHoldMs",
+        "clipThresholdDb", "clipHoldMs", "gamma", "gradientMode",
+        "showDb", "neonGlow", "glowDecayPerSec"
+    ]
 
     function loadSettings(text) {
         try {
             const o = JSON.parse(text);
-            if (o[instanceId] === undefined) return;
-            const s = o[instanceId];
-            if (s.themeMode !== undefined) themeMode = s.themeMode;
-            if (s.length !== undefined) length = s.length;
-            if (s.channels !== undefined) channels = s.channels;
-            if (s.invert !== undefined) invert = s.invert;
-            if (s.invertRight !== undefined) invertRight = s.invertRight;
-            if (s.showDb !== undefined) showDb = s.showDb;
-            if (s.neonGlow !== undefined) neonGlow = s.neonGlow;
-            if (s.glowDecayPerSec !== undefined) glowDecayPerSec = s.glowDecayPerSec;
-            if (s.peakHoldMs !== undefined) peakHoldMs = s.peakHoldMs;
-            if (s.peakDecayDbPerSec !== undefined) peakDecayDbPerSec = s.peakDecayDbPerSec;
-            if (s.calOffsetDb !== undefined) calOffsetDb = s.calOffsetDb;
-            if (s.pixelSize !== undefined) pixelSize = s.pixelSize;
+            // Own-instance settings: identity + sync flag
+            const own = o[instanceId] || {};
+            if (own.channels !== undefined) channels = own.channels;
+            if (own.invert !== undefined) invert = own.invert;
+            if (own.invertRight !== undefined) invertRight = own.invertRight;
+            if (own.syncWithLeft !== undefined) syncWithLeft = own.syncWithLeft;
+
+            // Shared settings: from sync source when syncing, else own
+            const shared = syncWithLeft ? (o["left"] || {}) : own;
+            if (shared.themeMode !== undefined) themeMode = shared.themeMode;
+            if (shared.length !== undefined) length = shared.length;
+            if (shared.pixelSize !== undefined) pixelSize = shared.pixelSize;
+            if (shared.calOffsetDb !== undefined) calOffsetDb = shared.calOffsetDb;
+            if (shared.showDb !== undefined) showDb = shared.showDb;
+            if (shared.neonGlow !== undefined) neonGlow = shared.neonGlow;
+            if (shared.glowDecayPerSec !== undefined) glowDecayPerSec = shared.glowDecayPerSec;
+            if (shared.peakHoldMs !== undefined) peakHoldMs = shared.peakHoldMs;
+            if (shared.peakDecayDbPerSec !== undefined) peakDecayDbPerSec = shared.peakDecayDbPerSec;
         } catch (e) {}
     }
 
     function saveSetting(key, value) {
-        const task = "python3 - \"$f\" '" + instanceId + "' '" + key + "' '" + JSON.stringify(value) + "' <<'PYEOF'\n" +
+        // Shared settings write to the sync source when syncing,
+        // so both meters stay in lockstep
+        const target = (syncWithLeft && sharedKeys.indexOf(key) >= 0) ? "left" : instanceId;
+        const task = "python3 - \"$f\" '" + target + "' '" + key + "' '" + JSON.stringify(value) + "' <<'PYEOF'\n" +
             "import json, sys\n" +
             "path, iid, key, raw = sys.argv[1:5]\n" +
             "try: db = json.load(open(path))\n" +
@@ -182,7 +198,9 @@ Item {
 
     property var settingsLoader: FileView {
         path: root.settingsPath
-        watchChanges: false
+        // Watch for live sync: when the other meter saves, we reload
+        watchChanges: true
+        onFileChanged: reload()
         onLoaded: root.loadSettings(text())
         onLoadFailed: {}
     }
@@ -429,6 +447,13 @@ Item {
               set: v => {
                   if (root.channels === "both") { root.invertRight = v; root.saveSetting("invertRight", v) }
                   else { root.invert = v; root.saveSetting("invert", v) }
+              } },
+            { label: "Sync with left", type: "bool",
+              get: () => root.syncWithLeft,
+              set: v => {
+                  root.syncWithLeft = v
+                  root.saveSetting("syncWithLeft", v)
+                  if (v) root.settingsLoader.reload()
               } },
             { label: "dB readout", type: "bool",
               get: () => root.showDb,
