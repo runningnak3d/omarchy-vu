@@ -295,10 +295,11 @@ Item {
         if (inverted) idxs.reverse();
         for (let k = 0; k < length; k++) {
             const i = idxs[k];
-            const eff = glow.length === intensities.length
-                ? Math.max(Math.max(0, Math.min(1, intensities[i])), Math.max(0, Math.min(1, glow[i])))
-                : Math.max(0, Math.min(1, intensities[i]))
-            const b = Math.pow(eff, Math.max(0.1, gamma));
+            const sig = Math.pow(Math.max(0, Math.min(1, intensities[i])), Math.max(0.1, gamma))
+            const gl = (glow.length === intensities.length)
+                ? Math.max(0, Math.min(1, glow[i]))
+                : 0
+            const b = Math.max(sig, gl)
             const mixed = mixColors(padRgb, palette[i], b);
             const isPeak = (peakIdx >= 0 && i === peakIdx);
             model.push({ c: isPeak ? peakChar : (b > 0.001 ? barChar : padChar),
@@ -334,21 +335,23 @@ Item {
 
         updateIntensities(intensityL, targetIntensities(dbToNorm(dbL)), dt);
         updateIntensities(intensityR, targetIntensities(dbToNorm(dbR)), dt);
+        updateGlow(glowL, intensityL, dt);
+        updateGlow(glowR, intensityR, dt);
 
         const pL = peakIndexFromPos(peakPosL);
         const pR = peakIndexFromPos(peakPosR);
         const clipOnL = clipHoldL > 0, clipOnR = clipHoldR > 0;
 
         if (channels === "both") {
-            chL = buildChannelModel(intensityL, pL, false, clipOnL);
-            chR = buildChannelModel(intensityR, pR, invertRight, clipOnR);
+            chL = buildChannelModel(intensityL, glowL, pL, false, clipOnL);
+            chR = buildChannelModel(intensityR, glowR, pR, invertRight, clipOnR);
             dbText = formatDb(dbL) + "  " + formatDb(dbR);
         } else if (channels === "L") {
-            chL = buildChannelModel(intensityL, pL, invert, clipOnL);
+            chL = buildChannelModel(intensityL, glowL, pL, invert, clipOnL);
             chR = [];
             dbText = formatDb(dbL);
         } else {
-            chL = buildChannelModel(intensityR, pR, invert, clipOnR);
+            chL = buildChannelModel(intensityR, glowR, pR, invert, clipOnR);
             chR = [];
             dbText = formatDb(dbR);
         }
@@ -430,9 +433,9 @@ Item {
             { label: "Neon glow", type: "bool",
               get: () => root.neonGlow,
               set: v => { root.neonGlow = v; root.saveSetting("neonGlow", v) } },
-            { label: "Glow decay", type: "num", min: 1, max: 12, step: 1, suffix: "/s",
-              get: () => root.glowDecayPerSec,
-              set: v => { root.glowDecayPerSec = v; root.saveSetting("glowDecayPerSec", v) } }
+            { label: "Glow trail", type: "num", min: 100, max: 1500, step: 100, suffix: "ms",
+              get: () => Math.round(1000 / root.glowDecayPerSec),
+              set: v => { root.glowDecayPerSec = 1000 / v; root.saveSetting("glowDecayPerSec", 1000 / v) } }
         ]
     }
 
