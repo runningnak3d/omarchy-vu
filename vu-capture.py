@@ -37,7 +37,8 @@ def spawn_capture(target, rate):
     if shutil.which("parec"):
         return subprocess.Popen(
             ["parec", "--device=" + target, "--format=s16le",
-             "--rate=" + str(rate), "--channels=2"],
+             "--rate=" + str(rate), "--channels=2",
+             "--latency-msec=16"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     return None
 
@@ -93,9 +94,7 @@ def main():
         print(json.dumps({"error": "parec not found (needs pipewire-pulse)"}), flush=True)
         return 1
 
-    frame_bytes = 2048  # 512 frames * 2ch * 2 bytes (s16)
-    period = 1.0 / max(1e-3, args.rate)
-    next_t = time.monotonic()
+    frame_bytes = 1024  # 256 frames * 2ch * 2 bytes (~5ms): emission paced by capture
     try:
         while True:
             chunk = proc.stdout.read(frame_bytes)
@@ -109,12 +108,6 @@ def main():
             meter.consume(stereo)
             dl, dr = meter.levels()
             print(json.dumps({"l": round(dl, 3), "r": round(dr, 3)}), flush=True)
-            next_t += period
-            dt = next_t - time.monotonic()
-            if dt > 0:
-                time.sleep(dt)
-            else:
-                next_t = time.monotonic()
     except KeyboardInterrupt:
         pass
     finally:
