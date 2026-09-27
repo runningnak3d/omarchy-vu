@@ -41,6 +41,8 @@ Item {
     property string label: ""             // default: "L"/"R"/"L" per channels
     property int featherSegments: 0
     property real featherGamma: 0.2
+    property bool neonGlow: true            // phosphor fade on segment decay
+    property real glowDecayPerSec: 4.0      // slower = longer neon trail
     property bool showDb: true
     property int dbDigits: 0
     property int pixelSize: 16
@@ -65,6 +67,8 @@ Item {
             if (s.invert !== undefined) invert = s.invert;
             if (s.invertRight !== undefined) invertRight = s.invertRight;
             if (s.showDb !== undefined) showDb = s.showDb;
+            if (s.neonGlow !== undefined) neonGlow = s.neonGlow;
+            if (s.glowDecayPerSec !== undefined) glowDecayPerSec = s.glowDecayPerSec;
             if (s.pixelSize !== undefined) pixelSize = s.pixelSize;
         } catch (e) {}
     }
@@ -142,6 +146,8 @@ Item {
     // ---- renderer state ----
     property var intensityL: []
     property var intensityR: []
+    property var glowL: []
+    property var glowR: []
     property real peakPosL: 0
     property real peakPosR: 0
     property real peakHoldL: 0
@@ -158,6 +164,7 @@ Item {
     Component.onCompleted: {
         const z = new Array(length).fill(0);
         intensityL = z.slice(); intensityR = z.slice();
+        glowL = z.slice(); glowR = z.slice();
         lastT = Date.now() / 1000;
         settingsLoader.reload();
     }
@@ -165,6 +172,7 @@ Item {
     onLengthChanged: {
         const z = new Array(length).fill(0);
         intensityL = z.slice(); intensityR = z.slice();
+        glowL = z.slice(); glowR = z.slice();
         peakPosL = Math.min(peakPosL, length - 1e-6);
         peakPosR = Math.min(peakPosR, length - 1e-6);
     }
@@ -239,6 +247,21 @@ Item {
         }
     }
 
+    // Neon glow: phosphor persistence. Each segment's glow rises to its
+    // lit intensity instantly and decays at its own slow rate — when the
+    // program level falls, segments fade out like old-school neon rather
+    // than snapping dark.
+    function updateGlow(glow, intensity, dt) {
+        if (!neonGlow) {
+            for (let i = 0; i < glow.length; i++) glow[i] = 0
+            return
+        }
+        const gDecay = Math.max(0, glowDecayPerSec) * dt
+        for (let i = 0; i < glow.length; i++) {
+            glow[i] = Math.max(intensity[i], glow[i] - gDecay)
+        }
+    }
+
     // _peak_update_pos (verbatim port) — returns [pos, hold]
     function peakUpdatePos(peakPos, holdS, curDb, dt) {
         const L = Math.max(1, length);
@@ -257,7 +280,7 @@ Item {
     }
 
     // ---- channel render model (native per-segment) ----
-    function buildChannelModel(intensities, peakIdx, inverted, clipOn) {
+    function buildChannelModel(intensities, glow, peakIdx, inverted, clipOn) {
         const model = [];
         if (clipOn) {
             const word = clipText.substring(0, length);
@@ -272,7 +295,10 @@ Item {
         if (inverted) idxs.reverse();
         for (let k = 0; k < length; k++) {
             const i = idxs[k];
-            const b = Math.pow(Math.max(0, Math.min(1, intensities[i])), Math.max(0.1, gamma));
+            const eff = glow.length === intensities.length
+                ? Math.max(Math.max(0, Math.min(1, intensities[i])), Math.max(0, Math.min(1, glow[i])))
+                : Math.max(0, Math.min(1, intensities[i]))
+            const b = Math.pow(eff, Math.max(0.1, gamma));
             const mixed = mixColors(padRgb, palette[i], b);
             const isPeak = (peakIdx >= 0 && i === peakIdx);
             model.push({ c: isPeak ? peakChar : (b > 0.001 ? barChar : padChar),
@@ -400,7 +426,13 @@ Item {
               } },
             { label: "dB readout", type: "bool",
               get: () => root.showDb,
-              set: v => { root.showDb = v; root.saveSetting("showDb", v) } }
+              set: v => { root.showDb = v; root.saveSetting("showDb", v) } },
+            { label: "Neon glow", type: "bool",
+              get: () => root.neonGlow,
+              set: v => { root.neonGlow = v; root.saveSetting("neonGlow", v) } },
+            { label: "Glow decay", type: "num", min: 1, max: 12, step: 1, suffix: "/s",
+              get: () => root.glowDecayPerSec,
+              set: v => { root.glowDecayPerSec = v; root.saveSetting("glowDecayPerSec", v) } }
         ]
     }
 
