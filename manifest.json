@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "swango.vu",
   "name": "VU Meter",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "Brian Rook",
   "license": "MIT",
   "description": "Broadcast-style stereo VU meter for the Omarchy bar: RMS levels with program ballistics, peak-hold markers, clip indication, and the classic vu4 green-to-red gradient. Native QML port of a Waybar custom module.",

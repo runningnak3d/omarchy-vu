@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import Quickshell.Io
 import qs.Commons
 
@@ -48,6 +49,39 @@ Item {
 
     readonly property string effLabel: label !== "" ? label :
         (channels === "R" ? "R" : "L")
+
+    // ---- persisted options (right-click menu; ~/.config/swango-meters/) ----
+    property string instanceId: "default"
+    readonly property string settingsPath: Quickshell.env("HOME") + "/.config/swango-meters/vu.json"
+
+    function loadSettings(text) {
+        try {
+            const o = JSON.parse(text);
+            if (o[instanceId] === undefined) return;
+            const s = o[instanceId];
+            if (s.themeMode !== undefined) themeMode = s.themeMode;
+            if (s.length !== undefined) length = s.length;
+            if (s.channels !== undefined) channels = s.channels;
+            if (s.invert !== undefined) invert = s.invert;
+            if (s.invertRight !== undefined) invertRight = s.invertRight;
+            if (s.showDb !== undefined) showDb = s.showDb;
+            if (s.pixelSize !== undefined) pixelSize = s.pixelSize;
+        } catch (e) {}
+    }
+
+    function saveSetting(key, value) {
+        const task = "python3 - \"$f\" '" + instanceId + "' '" + key + "' '" + JSON.stringify(value) + "' <<'PYEOF'\n" +
+            "import json, sys\n" +
+            "path, iid, key, raw = sys.argv[1:5]\n" +
+            "try: db = json.load(open(path))\n" +
+            "except Exception: db = {}\n" +
+            "db.setdefault(iid, {})[key] = json.loads(raw)\n" +
+            "import os; os.makedirs(os.path.dirname(path), exist_ok=True)\n" +
+            "json.dump(db, open(path, 'w'))\n" +
+            "PYEOF";
+        settingsWriter.command = ["bash", "-c", "f=" + JSON.stringify(settingsPath) + "; " + task];
+        settingsWriter.running = true;
+    }
 
     // ---- gradient ----
     function hexToRgb(h) {
@@ -125,6 +159,26 @@ Item {
         const z = new Array(length).fill(0);
         intensityL = z.slice(); intensityR = z.slice();
         lastT = Date.now() / 1000;
+        settingsLoader.reload();
+    }
+
+    onLengthChanged: {
+        const z = new Array(length).fill(0);
+        intensityL = z.slice(); intensityR = z.slice();
+        peakPosL = Math.min(peakPosL, length - 1e-6);
+        peakPosR = Math.min(peakPosR, length - 1e-6);
+    }
+
+    property var settingsLoader: FileView {
+        path: root.settingsPath
+        watchChanges: false
+        onLoaded: root.loadSettings(text())
+        onLoadFailed: {}
+    }
+
+    property var settingsWriter: Process {
+        command: ["true"]
+        running: false
     }
 
     function dbToNorm(db) {
@@ -311,6 +365,44 @@ Item {
     // ---- visuals ----
     implicitHeight: layout.implicitHeight
     implicitWidth: layout.implicitWidth + (showDb ? dbLabel.implicitWidth + 4 : 0)
+
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.RightButton
+        cursorShape: Qt.ArrowCursor
+        onClicked: function(mouse) {
+            optionsMenu.anchorWidget = root
+            optionsMenu.openMenu()
+        }
+    }
+
+    VuOptionsMenu {
+        id: optionsMenu
+        title: "VU Meter"
+        items: [
+            { label: "Match theme", type: "bool",
+              get: () => root.themeMode,
+              set: v => { root.themeMode = v; root.saveSetting("themeMode", v) } },
+            { label: "Segments", type: "num", min: 10, max: 60, step: 2, suffix: "",
+              get: () => root.length,
+              set: v => { root.length = v; root.saveSetting("length", v) } },
+            { label: "Size", type: "num", min: 9, max: 20, step: 1, suffix: "px",
+              get: () => root.pixelSize,
+              set: v => { root.pixelSize = v; root.saveSetting("pixelSize", v) } },
+            { label: "Channels", type: "cycle", values: ["L", "R", "both"],
+              get: () => root.channels,
+              set: v => { root.channels = v; root.saveSetting("channels", v) } },
+            { label: "Invert", type: "bool",
+              get: () => (root.channels === "both" ? root.invertRight : root.invert),
+              set: v => {
+                  if (root.channels === "both") { root.invertRight = v; root.saveSetting("invertRight", v) }
+                  else { root.invert = v; root.saveSetting("invert", v) }
+              } },
+            { label: "dB readout", type: "bool",
+              get: () => root.showDb,
+              set: v => { root.showDb = v; root.saveSetting("showDb", v) } }
+        ]
+    }
 
     Row {
         id: layout

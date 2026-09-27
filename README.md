@@ -53,3 +53,10 @@ Chrome colors (labels, brackets, dB text, pads) bind the shell theme via
 `qs.Commons` when hosted in the Omarchy bar. `themeMode` derives the
 segment gradient from the theme accent; the classic vu4 green→red remains
 the default — it is a level indicator, not decoration.
+
+## Right-click options (v0.3.0)
+
+Right-click the meter: **Match theme**, **Segments** (10–60), **Size**,
+**Channels** (L/R/both), **Invert**, and **dB readout**. Live apply,
+per-instance persistence (L and R keep independent settings), dismissal
+and theming follow the shell's popup-card pattern.
