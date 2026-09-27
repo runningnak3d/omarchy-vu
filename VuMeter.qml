@@ -69,6 +69,8 @@ Item {
             if (s.showDb !== undefined) showDb = s.showDb;
             if (s.neonGlow !== undefined) neonGlow = s.neonGlow;
             if (s.glowDecayPerSec !== undefined) glowDecayPerSec = s.glowDecayPerSec;
+            if (s.peakHoldMs !== undefined) peakHoldMs = s.peakHoldMs;
+            if (s.peakDecayDbPerSec !== undefined) peakDecayDbPerSec = s.peakDecayDbPerSec;
             if (s.pixelSize !== undefined) pixelSize = s.pixelSize;
         } catch (e) {}
     }
@@ -435,7 +437,13 @@ Item {
               set: v => { root.neonGlow = v; root.saveSetting("neonGlow", v) } },
             { label: "Glow trail", type: "num", min: 100, max: 1500, step: 100, suffix: "ms",
               get: () => Math.round(1000 / root.glowDecayPerSec),
-              set: v => { root.glowDecayPerSec = 1000 / v; root.saveSetting("glowDecayPerSec", 1000 / v) } }
+              set: v => { root.glowDecayPerSec = 1000 / v; root.saveSetting("glowDecayPerSec", 1000 / v) } },
+            { label: "Peak hold", type: "num", min: 0, max: 1000, step: 50, suffix: "ms",
+              get: () => root.peakHoldMs,
+              set: v => { root.peakHoldMs = v; root.saveSetting("peakHoldMs", v) } },
+            { label: "Peak fall", type: "num", min: 1, max: 20, step: 1, suffix: " dB/s",
+              get: () => root.peakDecayDbPerSec,
+              set: v => { root.peakDecayDbPerSec = v; root.saveSetting("peakDecayDbPerSec", v) } }
         ]
     }
 
