@@ -46,3 +46,10 @@ opencode), translating the renderer verbatim and extracting capture into a
 minimal helper.
 
 License: MIT (see LICENSE).
+
+## Theming (v0.2.0)
+
+Chrome colors (labels, brackets, dB text, pads) bind the shell theme via
+`qs.Commons` when hosted in the Omarchy bar. `themeMode` derives the
+segment gradient from the theme accent; the classic vu4 green→red remains
+the default — it is a level indicator, not decoration.

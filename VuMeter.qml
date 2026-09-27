@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell.Io
+import qs.Commons
 
 // VU Meter — native QML port of Brian Rook's vu-2025-09-14.py (v1.2.0)
 // Broadcast-style stereo VU: RMS->dB, feathered segment intensities with
@@ -23,7 +24,8 @@ Item {
     property real clipThresholdDb: -0.5
     property int clipHoldMs: 600
     property real gamma: 0.1
-    property string gradientMode: "vu4"   // "vu4" | "linear"
+    property string gradientMode: "vu4"   // "vu4" | "linear" (themeMode overrides both)
+    property bool themeMode: false        // accent-derived gradient
     property string startColor: "#00ff00"
     property string endColor: "#ff0000"
     property string padColor: "#404040"
@@ -42,7 +44,7 @@ Item {
     property int dbDigits: 0
     property int pixelSize: 16
     property string fontFamily: "monospace"
-    property color dimColor: "#909090"
+    property color dimColor: Color.muted
 
     readonly property string effLabel: label !== "" ? label :
         (channels === "R" ? "R" : "L")
@@ -88,7 +90,19 @@ Item {
         }
         return out;
     }
-    readonly property var palette: gradientMode === "vu4" ? buildVu4(length) : buildLinear(length)
+    function buildAccentLinear(n) {
+        const a = [Color.accent.r * 255, Color.accent.g * 255, Color.accent.b * 255];
+        const bg = [Color.background.r * 255, Color.background.g * 255, Color.background.b * 255];
+        const start = [Math.round(lerp(a[0], bg[0], 0.7)), Math.round(lerp(a[1], bg[1], 0.7)), Math.round(lerp(a[2], bg[2], 0.7))];
+        const out = [];
+        for (let i = 0; i < n; i++) {
+            const t = n > 1 ? i / (n - 1) : 0;
+            out.push([Math.round(lerp(start[0], a[0], t)), Math.round(lerp(start[1], a[1], t)), Math.round(lerp(start[2], a[2], t))]);
+        }
+        return out;
+    }
+    readonly property var palette: themeMode ? buildAccentLinear(length) :
+        (gradientMode === "vu4" ? buildVu4(length) : buildLinear(length))
     readonly property var padRgb: hexToRgb(padColor)
 
     // ---- renderer state ----
