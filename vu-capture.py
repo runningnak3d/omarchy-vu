@@ -2,115 +2,117 @@
 """vu-capture — RMS levels of the default sink's monitor as JSON lines.
 
 Capture-only helper for the swango.vu Omarchy plugin (QML does the rendering).
-Ported from Brian Rook's vu-2025-09-14.py (v1.2.0) capture class: pactl
-default-sink monitor resolution, 50ms RMS ring window, dB conversion.
+Lineage: Brian Rook's vu-2025-09-14.py (v1.2.0) capture class, reworked to use
+pw-record against the PipeWire monitor node — PortAudio's device list has no
+monitor entries on Omarchy, so sounddevice cannot resolve the default sink's
+monitor there. RMS windowing math is unchanged (50 ms ring, dB with floor).
+Falls back to parec if pw-record is unavailable.
 """
 import argparse
 import json
 import math
+import shutil
 import subprocess
 import sys
 import time
 
 import numpy as np
-import sounddevice as sd
 
 
-def default_monitor_index():
-    # Strategy 1: the default sink's monitor (PipeWire names it "<sink>.monitor")
+def default_monitor_target():
     try:
-        def_sink = subprocess.check_output(
+        sink = subprocess.check_output(
             ["pactl", "get-default-sink"], stderr=subprocess.DEVNULL
         ).strip().decode("utf-8")
-        target = def_sink + ".monitor"
-        for i, d in enumerate(sd.query_devices()):
-            if d.get("name") == target and d.get("max_input_channels", 0) > 0:
-                return i
+        if sink and sink != "auto_null":
+            return sink + ".monitor"
     except Exception:
         pass
-    # Strategy 2: any input device with "monitor" in the name
-    for i, d in enumerate(sd.query_devices()):
-        if d.get("max_input_channels", 0) > 0 and "monitor" in (d.get("name") or "").lower():
-            return i
     return None
 
 
-class Capture:
-    def __init__(self, samplerate, blocksize, window_ms, floor_db):
-        self.samplerate = samplerate
+def spawn_capture(target, rate):
+    """Return a stdout pipe of s16le stereo frames from the monitor."""
+    if shutil.which("pw-record"):
+        return subprocess.Popen(
+            ["pw-record", "--target", target, "--rate", str(rate),
+             "--channels", "2", "--format", "s16", "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if shutil.which("parec"):
+        args = ["parec", "--format=s16le", "--rate=" + str(rate), "--channels=2"]
+        if target:
+            args.append("--device=" + target)
+        return subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return None
+
+
+class LevelMeter:
+    def __init__(self, samplerate, window_ms, floor_db):
         self.floor_db = floor_db
         self.window = max(1, int(window_ms * samplerate / 1000))
         self.buf_l = np.zeros(self.window, dtype=np.float32)
         self.buf_r = np.zeros(self.window, dtype=np.float32)
         self.idx = 0
         self.filled = 0
-        self.db_l = floor_db
-        self.db_r = floor_db
 
-    def _rms_db(self, buf, n):
-        if n == 0:
-            return self.floor_db
-        rms = float(np.sqrt(np.mean(buf[:n] ** 2)))
-        if rms <= 0.0:
-            return self.floor_db
-        return max(20.0 * math.log10(rms), self.floor_db)
-
-    def _callback(self, indata, frames, time_info, status):
-        data = np.array(indata, copy=False, dtype=np.float32)
-        if data.ndim != 2:
-            return
-        if data.shape[1] == 1:
-            left = right = data[:, 0]
-        else:
-            left, right = data[:, 0], data[:, 1]
+    def consume(self, stereo):  # stereo: float32 ndarray (N, 2)
         w = self.window
+        left, right = stereo[:, 0], stereo[:, 1]
         for i in range(len(left)):
             self.buf_l[self.idx] = left[i]
             self.buf_r[self.idx] = right[i]
             self.idx = (self.idx + 1) % w
             if self.filled < w:
                 self.filled += 1
-        self.db_l = self._rms_db(self.buf_l, self.filled)
-        self.db_r = self._rms_db(self.buf_r, self.filled)
+
+    def levels(self):
+        n = self.filled
+        if n == 0:
+            return self.floor_db, self.floor_db
+        rms_l = float(np.sqrt(np.mean(self.buf_l[:n] ** 2)))
+        rms_r = float(np.sqrt(np.mean(self.buf_r[:n] ** 2)))
+        dl = max(20.0 * math.log10(rms_l), self.floor_db) if rms_l > 0 else self.floor_db
+        dr = max(20.0 * math.log10(rms_r), self.floor_db) if rms_r > 0 else self.floor_db
+        return dl, dr
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--device", default="auto")
-    p.add_argument("--samplerate", type=int, default=44100)
-    p.add_argument("--blocksize", type=int, default=256)
+    p.add_argument("--device", default="auto",
+                   help="Monitor node name (default: <default-sink>.monitor)")
+    p.add_argument("--samplerate", type=int, default=48000)
     p.add_argument("--window-ms", type=int, default=50)
     p.add_argument("--floor", type=float, default=-40.0)
     p.add_argument("--rate", type=float, default=100.0)
     args = p.parse_args()
 
-    dev = None
-    if args.device not in ("", "auto"):
-        try:
-            dev = int(args.device)
-        except ValueError:
-            for i, d in enumerate(sd.query_devices()):
-                if args.device.lower() in (d.get("name") or "").lower():
-                    dev = i
-                    break
-    if dev is None:
-        dev = default_monitor_index()
-
-    cap = Capture(args.samplerate, args.blocksize, args.window_ms, args.floor)
-    try:
-        stream = sd.InputStream(
-            device=dev, channels=2, samplerate=args.samplerate,
-            blocksize=args.blocksize, dtype="float32", callback=cap._callback)
-        stream.start()
-    except Exception as e:
-        print(json.dumps({"error": str(e)}), flush=True)
+    target = args.device if args.device not in ("", "auto") else default_monitor_target()
+    if not target:
+        print(json.dumps({"error": "no monitor target"}), flush=True)
         return 1
 
+    meter = LevelMeter(args.samplerate, args.window_ms, args.floor)
+    proc = spawn_capture(target, args.samplerate)
+    if proc is None:
+        print(json.dumps({"error": "neither pw-record nor parec found"}), flush=True)
+        return 1
+
+    frame_bytes = 2048  # 512 frames * 2ch * 2 bytes (s16)
     period = 1.0 / max(1e-3, args.rate)
     next_t = time.monotonic()
     try:
         while True:
-            print(json.dumps({"l": round(cap.db_l, 3), "r": round(cap.db_r, 3)}), flush=True)
+            chunk = proc.stdout.read(frame_bytes)
+            if not chunk:
+                break  # capture died; QML respawn handles restart
+            frames = len(chunk) // 4
+            if frames == 0:
+                continue
+            stereo = np.frombuffer(chunk[:frames * 4], dtype=np.int16).astype(np.float32) / 32768.0
+            stereo = stereo.reshape(frames, 2)
+            meter.consume(stereo)
+            dl, dr = meter.levels()
+            print(json.dumps({"l": round(dl, 3), "r": round(dr, 3)}), flush=True)
             next_t += period
             dt = next_t - time.monotonic()
             if dt > 0:
@@ -120,8 +122,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        stream.stop()
-        stream.close()
+        proc.terminate()
     return 0
 
 
