@@ -20,29 +20,25 @@ import numpy as np
 
 
 def default_monitor_target():
-    try:
-        sink = subprocess.check_output(
-            ["pactl", "get-default-sink"], stderr=subprocess.DEVNULL
-        ).strip().decode("utf-8")
-        if sink and sink != "auto_null":
-            return sink + ".monitor"
-    except Exception:
-        pass
-    return None
+    # Same semantics as cava's `source = auto`: the pulse server's symbolic
+    # name for the default sink's monitor. Always resolves, always follows
+    # the default sink, no node-name matching involved.
+    return "@DEFAULT_MONITOR@"
 
 
 def spawn_capture(target, rate):
-    """Return a stdout pipe of s16le stereo frames from the monitor."""
-    if shutil.which("pw-record"):
-        return subprocess.Popen(
-            ["pw-record", "--target", target, "--rate", str(rate),
-             "--channels", "2", "--format", "s16", "-"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    """Return a stdout pipe of s16le stereo frames from the monitor.
+
+    parec is a native Pulse client, so pactl's monitor names (e.g.
+    "<sink>.monitor") resolve exactly. pw-record matches *node* names —
+    monitors are virtual in the native graph and pw-record silently falls
+    back to the default source (the microphone) when given a pulse name.
+    """
     if shutil.which("parec"):
-        args = ["parec", "--format=s16le", "--rate=" + str(rate), "--channels=2"]
-        if target:
-            args.append("--device=" + target)
-        return subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        return subprocess.Popen(
+            ["parec", "--device=" + target, "--format=s16le",
+             "--rate=" + str(rate), "--channels=2"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     return None
 
 
@@ -94,7 +90,7 @@ def main():
     meter = LevelMeter(args.samplerate, args.window_ms, args.floor)
     proc = spawn_capture(target, args.samplerate)
     if proc is None:
-        print(json.dumps({"error": "neither pw-record nor parec found"}), flush=True)
+        print(json.dumps({"error": "parec not found (needs pipewire-pulse)"}), flush=True)
         return 1
 
     frame_bytes = 2048  # 512 frames * 2ch * 2 bytes (s16)
