@@ -47,7 +47,11 @@ Item {
     property int dbDigits: 0
     property int pixelSize: 16
     property string fontFamily: "monospace"
-    property color dimColor: Commons.Color.muted
+    // The L/R labels, brackets and dB readout: the theme's bar text color,
+    // so a dark theme gets light text and a light theme dark text. NOT
+    // Color.muted - themes treat muted as a dim decoration color, which on
+    // dark themes is near-invisible on the bar background.
+    property color dimColor: Commons.Color.bar.text
 
     readonly property string effLabel: label !== "" ? label :
         (channels === "R" ? "R" : "L")
