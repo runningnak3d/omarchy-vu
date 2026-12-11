@@ -15,10 +15,16 @@ Native QML port of a Waybar custom module (`vu-2025-09-14.py`, v1.2.0).
 ## Install
 
 ```
-omarchy plugin add https://github.com/<you>/omarchy-vu.git --enable
+omarchy plugin add https://github.com/runningnak3d/omarchy-vu.git --enable
 ```
 
 Requires: `python-numpy`, `python-sounddevice` (Arch repos).
+
+## Remove
+
+```
+omarchy plugin remove swango.vu
+```
 
 ## Options
 
