@@ -58,6 +58,8 @@ Item {
 
     // ---- persisted options (right-click menu; ~/.config/swango-meters/) ----
     property string instanceId: "default"
+    // consecutive quick-exits of the capture helper (bounded respawn)
+    property int captureRestarts: 0
     property bool syncWithLeft: false        // shared settings follow the "left" instance
     readonly property string settingsPath: Quickshell.env("HOME") + "/.config/swango-meters/vu.json"
 
@@ -96,21 +98,27 @@ Item {
         } catch (e) {}
     }
 
+    // Settings writer: structured argv, no shell. JSON-in-a-shell-string
+    // cannot quote safely for arbitrary values, so the updater script
+    // runs as `python3 -c <script> <path> <instance> <key> <json>` —
+    // each argument passed verbatim by exec, never parsed by a shell.
+    readonly property string settingsScript:
+        "import json, sys, os\n" +
+        "path, iid, key, raw = sys.argv[1:5]\n" +
+        "try: db = json.load(open(path))\n" +
+        "except Exception: db = {}\n" +
+        "db.setdefault(iid, {})[key] = json.loads(raw)\n" +
+        "os.makedirs(os.path.dirname(path), exist_ok=True)\n" +
+        "json.dump(db, open(path, 'w'))\n"
+
     function saveSetting(key, value) {
         // Shared settings write to the sync source when syncing,
         // so both meters stay in lockstep
         const target = (syncWithLeft && sharedKeys.indexOf(key) >= 0) ? "left" : instanceId;
-        const task = "python3 - \"$f\" '" + target + "' '" + key + "' '" + JSON.stringify(value) + "' <<'PYEOF'\n" +
-            "import json, sys\n" +
-            "path, iid, key, raw = sys.argv[1:5]\n" +
-            "try: db = json.load(open(path))\n" +
-            "except Exception: db = {}\n" +
-            "db.setdefault(iid, {})[key] = json.loads(raw)\n" +
-            "import os; os.makedirs(os.path.dirname(path), exist_ok=True)\n" +
-            "json.dump(db, open(path, 'w'))\n" +
-            "PYEOF";
-        settingsWriter.command = ["bash", "-c", "f=" + JSON.stringify(settingsPath) + "; " + task];
-        settingsWriter.running = true;
+        settingsWriter.command = ["python3", "-c", settingsScript,
+                                  settingsPath, target, key,
+                                  JSON.stringify(value)]
+        settingsWriter.running = true
     }
 
     // ---- gradient ----
@@ -399,9 +407,11 @@ Item {
     function helperPath() {
         return Qt.resolvedUrl("./vu-capture.py").toString().replace(/^file:\/\//, "");
     }
+    // Structured argv — no shell string, so the resolved helper path is
+    // passed to exec verbatim and can never alter command parsing.
     Process {
         id: vuProc
-        command: ["bash", "-c", "exec python3 '" + root.helperPath() + "' --floor " + root.minDb + " --rate 100"]
+        command: ["python3", root.helperPath(), "--floor", String(root.minDb), "--rate", "100"]
         running: true
         stdout: SplitParser {
             onRead: function(data) {
@@ -411,12 +421,31 @@ Item {
                 } catch (e) {}
             }
         }
-        onExited: function(status, code) { vuRespawn.start(); }
+        // Bounded respawn: a missing python3, a broken helper, or a dead
+        // audio service must not spawn processes forever. Quick exits
+        // count against a budget (with backoff); a healthy run of 10s+
+        // resets it. When the budget is spent, the meter idles instead
+        // of loop-spawning.
+        property real startedAt: 0
+        onRunningChanged: if (running) startedAt = Date.now()
+        onExited: function(status, code) {
+            const ranHealthy = (Date.now() - startedAt) > 10000
+            if (ranHealthy) {
+                root.captureRestarts = 0
+                vuRespawn.interval = 500
+            } else {
+                root.captureRestarts++
+                vuRespawn.interval = Math.min(500 * Math.pow(2, root.captureRestarts), 8000)
+            }
+            if (root.captureRestarts <= 6) vuRespawn.start()
+            else console.log("VU: capture helper keeps exiting — giving up " +
+                             "(check python3 and the audio service)")
+        }
     }
     Timer {
         id: vuRespawn
         interval: 500
-        onTriggered: { vuProc.running = true; }
+        onTriggered: { vuProc.running = true }
     }
 
     // ---- visuals ----
