@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "swango.vu",
   "name": "VU Meter",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Brian",
   "description": "Broadcast-style stereo VU meter with peak ballistics and clip holds",
   "kinds": [
