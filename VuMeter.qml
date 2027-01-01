@@ -355,9 +355,20 @@ Item {
     }
 
     // ---- step (mirrors step_and_render + main-loop plumbing) ----
+    // Program level for the meter. Gain is calibration for signals above the
+    // floor; silence stays at the floor. The helper reports anything quieter
+    // than minDb as exactly minDb, so adding the gain on top lifted the floor
+    // (silence read -39 dB at +1 dB): the bottom segment lit and re-armed the
+    // peak marker there forever.
+    function levelDb(measuredDb) {
+        if (measuredDb <= minDb) return minDb;
+        return Math.max(minDb, measuredDb + calOffsetDb);
+    }
+
+    // ---- step (mirrors step_and_render + main-loop plumbing) ----
     function step(newDbL, newDbR) {
-        dbL = newDbL + calOffsetDb;
-        dbR = newDbR + calOffsetDb;
+        dbL = levelDb(newDbL);
+        dbR = levelDb(newDbR);
 
         const t = Date.now() / 1000;
         const dt = t - lastT; lastT = t;
